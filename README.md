@@ -8,6 +8,7 @@ I'm an AI infrastructure engineer focused on LLM inference engine internals and 
 <!-- merged:start -->
 **sgl-project/sglang-omni**
 
+- [[Speculative][Qwen3-Omni] Serve speech output with a DFlash or EAGLE3 thinker draft](https://github.com/sgl-project/sglang-omni/pull/4853) `#4853 · co-authored`
 - [[Qwen3-Omni] Keep the thinker's prefill CUDA graph under EAGLE3 drafts](https://github.com/sgl-project/sglang-omni/pull/3247) `#3247`
 
 **sgl-project/sglang**

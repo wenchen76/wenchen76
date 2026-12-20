@@ -10,6 +10,14 @@ from pathlib import Path
 USER = os.environ.get("GITHUB_USER", "wenchen76")
 README = Path(__file__).resolve().parent.parent / "README.md"
 API = "https://api.github.com"
+# Names that identify the user in `Co-authored-by` commit trailers.
+COAUTHOR_NAMES = (USER, "Wenchen Lo")
+COAUTHOR_REPOS = (
+    "sgl-project/sglang-omni",
+    "sgl-project/sglang",
+    "vllm-project/vllm",
+    "flashinfer-ai/flashinfer",
+)
 
 
 def get(url: str) -> dict:
@@ -21,14 +29,14 @@ def get(url: str) -> dict:
         return json.load(response)
 
 
-def search(query: str) -> list[dict]:
-    """Return all search results for a GitHub issues/PRs query, newest first."""
+def search(query: str, kind: str = "issues", sort: str = "created") -> list[dict]:
+    """Return all GitHub search results for a query, newest first."""
     items, page = [], 1
     while True:
         params = urllib.parse.urlencode(
-            {"q": query, "sort": "created", "order": "desc", "per_page": 100, "page": page}
+            {"q": query, "sort": sort, "order": "desc", "per_page": 100, "page": page}
         )
-        batch = get(f"{API}/search/issues?{params}")["items"]
+        batch = get(f"{API}/search/{kind}?{params}")["items"]
         items.extend(batch)
         if len(batch) < 100:
             return items
@@ -40,6 +48,23 @@ def manual_issues(text: str) -> list[dict]:
     match = re.search(r"<!-- working-manual(.*?)-->", text, re.S)
     urls = re.findall(r"https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)", match.group(1)) if match else []
     return [get(f"{API}/repos/{repo}/issues/{number}") for repo, number in urls]
+
+
+def coauthored_prs() -> list[dict]:
+    """Return merged PRs by others whose commit on the default branch credits the user as co-author."""
+    repos = " ".join(f"repo:{repo}" for repo in COAUTHOR_REPOS)
+    prs = []
+    for name in COAUTHOR_NAMES:
+        # Commit search is fuzzy, so confirm the trailer in the commit message.
+        trailer = re.compile(rf"^\s*co-authored-by:\s*{re.escape(name)}\s*<", re.I | re.M)
+        for commit in search(f'"Co-authored-by: {name}" {repos}', kind="commits", sort="committer-date"):
+            if not trailer.search(commit["commit"]["message"]):
+                continue
+            repo = commit["repository"]["full_name"]
+            for pull in get(f"{API}/repos/{repo}/commits/{commit['sha']}/pulls"):
+                if pull["merged_at"] and pull["base"]["repo"]["full_name"] == repo and pull["user"]["login"] != USER:
+                    prs.append(get(f"{API}/repos/{repo}/issues/{pull['number']}"))
+    return prs
 
 
 def newest_first(items: list[dict]) -> list[dict]:
@@ -65,6 +90,8 @@ def render(items: list[dict], show_kind: bool = False) -> str:
                 kind = "PR" if "pull_request" in item else "Issue"
                 status = (item.get("state_reason") or item["state"]).replace("_", " ")
                 label = f"{kind} {label} · {status}"
+            elif item.get("pull_request", {}).get("merged_at") and item["user"]["login"] != USER:
+                label = f"{label} · co-authored"
             lines.append(f"- [{item['title']}]({item['html_url']}) `{label}`")
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
@@ -81,7 +108,7 @@ def main() -> None:
     # Exclude the user's own repositories (forks and personal projects).
     upstream = f"author:{USER} -user:{USER}"
     sections = {
-        "merged": search(f"{upstream} is:pr is:merged"),
+        "merged": newest_first(search(f"{upstream} is:pr is:merged") + coauthored_prs()),
         # Hand-picked issues that are still open, plus open issues assigned to the user.
         "working": newest_first(
             [item for item in manual_issues(text) if item["state"] == "open"]
